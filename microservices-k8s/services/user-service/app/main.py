@@ -5,7 +5,13 @@ from uuid import UUID, uuid4
 import jwt
 from jwt.exceptions import InvalidTokenError
 
-from fastapi import FastAPI, HTTPException, Depends, status
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Depends,
+    status,
+    Query,
+)
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 
 from pydantic import (
@@ -26,6 +32,7 @@ from sqlalchemy import (
     DateTime,
     select,
     text,
+    or_,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -70,7 +77,6 @@ SessionLocal = sessionmaker(
 )
 
 password_hash = PasswordHash.recommended()
-
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
@@ -80,7 +86,7 @@ bearer_scheme = HTTPBearer(auto_error=False)
 
 app = FastAPI(
     title="User Service",
-    description="User registration and authentication microservice",
+    description="User registration, authentication and account management",
     version="1.0.0",
 )
 
@@ -213,6 +219,65 @@ class TokenResponse(BaseModel):
     expires_in: int
 
 
+class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    full_name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=100,
+    )
+
+    username: str | None = Field(
+        default=None,
+        min_length=3,
+        max_length=30,
+        pattern=r"^[a-zA-Z0-9_]+$",
+    )
+
+    email: EmailStr | None = None
+
+    phone_number: str | None = Field(
+        default=None,
+        pattern=r"^\+[1-9]\d{7,14}$",
+    )
+
+    @field_validator("full_name")
+    @classmethod
+    def normalize_name(cls, value):
+        if value is not None:
+            return value.strip()
+        return value
+
+    @field_validator("username")
+    @classmethod
+    def normalize_username(cls, value):
+        if value is not None:
+            return value.strip().lower()
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value):
+        if value is not None:
+            return str(value).strip().lower()
+        return value
+
+    @model_validator(mode="after")
+    def validate_update(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one field is required")
+
+        for field in ("full_name", "username", "email"):
+            if (
+                field in self.model_fields_set
+                and getattr(self, field) is None
+            ):
+                raise ValueError(f"{field} cannot be null")
+
+        return self
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -225,6 +290,12 @@ class UserResponse(BaseModel):
     is_email_verified: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DeleteResponse(BaseModel):
+    message: str
+    user_id: UUID
+    is_active: bool
 
 
 # --------------------------------------------------
@@ -347,8 +418,10 @@ def register_user(
 
     existing_user = db.scalar(
         select(User).where(
-            (User.email == email) |
-            (User.username == username)
+            or_(
+                User.email == email,
+                User.username == username,
+            )
         )
     )
 
@@ -431,7 +504,7 @@ def login(
 
 
 # --------------------------------------------------
-# CURRENT USER PROFILE (PROTECTED)
+# CURRENT USER PROFILE
 # --------------------------------------------------
 
 @app.get(
@@ -445,7 +518,32 @@ def get_my_profile(
 
 
 # --------------------------------------------------
-# GET USER BY ID (PROTECTED)
+# GET ALL ACTIVE USERS WITH PAGINATION
+# --------------------------------------------------
+
+@app.get(
+    "/users",
+    response_model=list[UserResponse],
+)
+def get_all_users(
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    users = db.scalars(
+        select(User)
+        .where(User.is_active.is_(True))
+        .order_by(User.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+
+    return users
+
+
+# --------------------------------------------------
+# GET USER BY ID
 # --------------------------------------------------
 
 @app.get(
@@ -472,3 +570,121 @@ def get_user(
         )
 
     return user
+
+
+# --------------------------------------------------
+# UPDATE OWN USER PROFILE
+# --------------------------------------------------
+
+@app.put(
+    "/users/{user_id}",
+    response_model=UserResponse,
+)
+def update_user(
+    user_id: UUID,
+    user_data: UserUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot update another user's profile",
+        )
+
+    user = db.get(User, user_id)
+
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found",
+        )
+
+    update_data = user_data.model_dump(exclude_unset=True)
+
+    if "email" in update_data:
+        update_data["email"] = str(update_data["email"]).lower()
+
+    if "username" in update_data:
+        update_data["username"] = update_data["username"].lower()
+
+    if "email" in update_data or "username" in update_data:
+        duplicate_conditions = []
+
+        if "email" in update_data:
+            duplicate_conditions.append(
+                User.email == update_data["email"]
+            )
+
+        if "username" in update_data:
+            duplicate_conditions.append(
+                User.username == update_data["username"]
+            )
+
+        existing_user = db.scalar(
+            select(User).where(
+                User.id != user_id,
+                or_(*duplicate_conditions),
+            )
+        )
+
+        if existing_user:
+            raise HTTPException(
+                status_code=409,
+                detail="Email or username already in use",
+            )
+
+    for field, value in update_data.items():
+        setattr(user, field, value)
+
+    try:
+        db.commit()
+        db.refresh(user)
+
+        return user
+
+    except IntegrityError:
+        db.rollback()
+
+        raise HTTPException(
+            status_code=409,
+            detail="Email or username already in use",
+        )
+
+
+# --------------------------------------------------
+# SOFT DELETE / DEACTIVATE USER ACCOUNT
+# --------------------------------------------------
+
+@app.delete(
+    "/users/{user_id}",
+    response_model=DeleteResponse,
+)
+def delete_user(
+    user_id: UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You cannot deactivate another user's account",
+        )
+
+    user = db.get(User, user_id)
+
+    if user is None or not user.is_active:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found",
+        )
+
+    user.is_active = False
+
+    db.commit()
+
+    return {
+        "message": "User account deactivated successfully",
+        "user_id": user.id,
+        "is_active": False,
+    }
