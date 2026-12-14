@@ -1,0 +1,5 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+PyJWT[crypto]
+pydantic[email]
