@@ -1,2 +1,7 @@
 fastapi
-uvicorn
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pwdlib[argon2]
+email-validator
+
