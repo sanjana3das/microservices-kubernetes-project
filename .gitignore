@@ -35,3 +35,9 @@ htmlcov/
 node_modules/
 dist/
 npm-debug.log*
+
+# Compose environment
+.env
+
+# Frontend build output
+microservices-k8s/frontend/dist/

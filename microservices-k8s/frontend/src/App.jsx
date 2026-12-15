@@ -1,166 +1,39 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import './App.css'
-
-function App() {
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [token, setToken] = useState('')
-  const [user, setUser] = useState(null)
-  const [loading, setLoading] = useState(false)
-  const [profileLoading, setProfileLoading] = useState(false)
-  const [error, setError] = useState('')
-
-  async function handleLogin(event) {
-    event.preventDefault()
-    setLoading(true)
-    setError('')
-
-    try {
-      const response = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ email, password }),
-      })
-
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.detail || 'Login failed')
-      }
-
-      setToken(data.access_token)
-    } catch (err) {
-      setError(err.message)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    if (!token) return
-
-    async function fetchProfile() {
-      setProfileLoading(true)
-      setError('')
-
-      try {
-        const response = await fetch('/api/auth/me', {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        })
-
-        const data = await response.json()
-
-        if (!response.ok) {
-          throw new Error(data.detail || 'Could not fetch profile')
-        }
-
-        setUser(data)
-      } catch (err) {
-        setError(err.message)
-      } finally {
-        setProfileLoading(false)
-      }
-    }
-
-    fetchProfile()
-  }, [token])
-
-  function handleLogout() {
-    setToken('')
-    setUser(null)
-    setEmail('')
-    setPassword('')
-    setError('')
-  }
-
-  if (token) {
-    return (
-      <main className="container">
-        <section className="login-card dashboard-card">
-          <h1>Microservices Dashboard</h1>
-          <p className="success">Login successful!</p>
-
-          {profileLoading && <p>Loading your profile...</p>}
-
-          {user && (
-            <div className="profile">
-              <h2>Welcome, {user.full_name}</h2>
-
-              <div className="profile-row">
-                <span>Username</span>
-                <strong>{user.username}</strong>
-              </div>
-
-              <div className="profile-row">
-                <span>Email</span>
-                <strong>{user.email}</strong>
-              </div>
-
-              <div className="profile-row">
-                <span>Phone</span>
-                <strong>{user.phone_number || 'Not provided'}</strong>
-              </div>
-
-              <div className="profile-row">
-                <span>Account Status</span>
-                <strong>{user.is_active ? 'Active' : 'Inactive'}</strong>
-              </div>
-
-              <div className="profile-row">
-                <span>Email Verified</span>
-                <strong>{user.is_email_verified ? 'Yes' : 'No'}</strong>
-              </div>
-            </div>
-          )}
-
-          {error && <p className="error">{error}</p>}
-
-          <button onClick={handleLogout}>Logout</button>
-        </section>
-      </main>
-    )
-  }
-
-  return (
-    <main className="container">
-      <section className="login-card">
-        <h1>Microservices Platform</h1>
-        <p className="subtitle">Sign in to access your dashboard</p>
-
-        <form onSubmit={handleLogin}>
-          <label htmlFor="email">Email</label>
-          <input
-            id="email"
-            type="email"
-            placeholder="Enter your email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            required
-          />
-
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            placeholder="Enter your password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-            required
-          />
-
-          {error && <p className="error">{error}</p>}
-
-          <button type="submit" disabled={loading}>
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
-      </section>
-    </main>
-  )
+const API='/api'
+async function request(path, token, options={}) {
+  const response=await fetch(`${API}${path}`,{...options,headers:{...(options.body?{'Content-Type':'application/json'}:{}),...(token?{Authorization:`Bearer ${token}`}:{}) ,...(options.headers||{})}})
+  const raw=await response.text(); let data={}; try{data=raw?JSON.parse(raw):{}}catch{data={detail:raw}}
+  if(!response.ok) throw new Error(data.detail||`Request failed (${response.status})`)
+  return data
 }
-
+function App(){
+ const [token,setToken]=useState(()=>sessionStorage.getItem('shop_token')||'')
+ const [user,setUser]=useState(null); const [mode,setMode]=useState('login'); const [busy,setBusy]=useState(false); const [error,setError]=useState(''); const [notice,setNotice]=useState('')
+ const [form,setForm]=useState({full_name:'',username:'',email:'',phone_number:'',password:'',confirm_password:'',terms_accepted:false})
+ const [products,setProducts]=useState([]); const [selectedProduct,setSelectedProduct]=useState(null); const [categories,setCategories]=useState([]); const [category,setCategory]=useState('all'); const [search,setSearch]=useState('')
+ const [cart,setCart]=useState({items:[],total_items:0,total_amount:0}); const [orders,setOrders]=useState([]); const [payments,setPayments]=useState([]); const [notifications,setNotifications]=useState([]); const [paymentResult,setPaymentResult]=useState('success'); const [tab,setTab]=useState('shop')
+ const update=(key,value)=>setForm(old=>({...old,[key]:value}))
+ const refreshShop=useCallback(async()=>{const qs=new URLSearchParams(); if(search)qs.set('search',search); if(category!=='all')qs.set('category',category); const [p,c]=await Promise.all([request(`/products?${qs}`),request('/categories')]);setProducts(p);setCategories(c)},[search,category])
+ const refreshAccount=useCallback(async(t=token)=>{if(!t)return;const [me,ca,ord,pay,not]=await Promise.all([request('/auth/me',t),request('/cart',t),request('/orders',t),request('/payments',t),request('/notifications',t)]);setUser(me);setCart(ca);setOrders(ord);setPayments(pay);setNotifications(not)},[token])
+ useEffect(()=>{refreshShop().catch(e=>setError(e.message))},[refreshShop])
+ useEffect(()=>{if(token){sessionStorage.setItem('shop_token',token);refreshAccount(token).catch(e=>{setError(e.message); if(/token|auth/i.test(e.message)){setToken('');sessionStorage.removeItem('shop_token')}})}else{sessionStorage.removeItem('shop_token');setUser(null)}},[token,refreshAccount])
+ async function submitAuth(e){e.preventDefault();setBusy(true);setError('');setNotice('');try{if(mode==='register'){await request('/users/register','',{method:'POST',body:JSON.stringify({...form,phone_number:form.phone_number||null})});setNotice('Registration successful. Please sign in.');setMode('login')}else{const data=await request('/auth/login','',{method:'POST',body:JSON.stringify({email:form.email,password:form.password})});setToken(data.access_token)}}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function addToCart(product){setBusy(true);setError('');try{if(!token){setNotice('Please sign in to add items to your cart.');setMode('login');return}await request('/cart/items',token,{method:'POST',body:JSON.stringify({product_id:product.id,quantity:1})});await refreshAccount();setNotice(`${product.name} added to cart.`)}catch(e){setError(e.message)}finally{setBusy(false)}}
+ async function changeQty(id,quantity){try{const next=await request(`/cart/items/${id}`,token,{method:'PATCH',body:JSON.stringify({quantity:Number(quantity)})});setCart(next)}catch(e){setError(e.message)}}
+ async function removeItem(id){try{setCart(await request(`/cart/items/${id}`,token,{method:'DELETE'}))}catch(e){setError(e.message)}}
+ async function checkout(){setBusy(true);setError('');setNotice('');try{const result=await request('/cart/checkout',token,{method:'POST',body:JSON.stringify({simulate_result:paymentResult})});if(result.status==='success')setNotice(`Order placed successfully. Total: ₹${Number(result.total_amount).toFixed(2)}`);else setError(result.message||'Payment failed');await refreshAccount()}catch(e){setError(e.message);try{await refreshAccount()}catch{}}finally{setBusy(false)}}
+ async function cancelOrder(id){try{await request(`/orders/${id}/status`,token,{method:'PATCH',body:JSON.stringify({status:'cancelled'})});await refreshAccount();setNotice('Order cancelled.')}catch(e){setError(e.message)}}
+ async function markRead(id){try{await request(`/notifications/${id}/read`,token,{method:'PATCH'});setNotifications(await request('/notifications',token))}catch(e){setError(e.message)}}
+ function logout(){setToken('');setUser(null);setCart({items:[],total_items:0,total_amount:0});setTab('shop');setMode('login');setError('');setNotice('You have signed out.')}
+ const subtotal=useMemo(()=>Number(cart.total_amount||0),[cart])
+ if(!token||!user){return <main className="auth-shell"><section className="auth-brand"><span className="brand-mark">S</span><p className="eyebrow">SHOP SMART · LIVE BETTER</p><h1>Everyday essentials,<br/><em>one simple cart.</em></h1><p className="brand-copy">Discover useful products across electronics, fashion, home and lifestyle.</p><div className="brand-foot">MICROSERVICES COMMERCE PLATFORM</div></section><section className="auth-panel"><div className="auth-card"><div className="mobile-brand">SHOP<span>EASE</span></div><p className="eyebrow">WELCOME {mode==='login'?'BACK':'ABOARD'}</p><h2>{mode==='login'?'Sign in to ShopEase':'Create your account'}</h2><p className="muted">{mode==='login'?'Your next favourite thing is waiting.':'Join us and start shopping today.'}</p><div className="auth-tabs"><button className={mode==='login'?'active':''} onClick={()=>{setMode('login');setError('')}}>Sign in</button><button className={mode==='register'?'active':''} onClick={()=>{setMode('register');setError('')}}>Register</button></div><form onSubmit={submitAuth} className="form-grid">{mode==='register'&&<><label>Full name<input required minLength="2" value={form.full_name} onChange={e=>update('full_name',e.target.value)} placeholder="Your full name"/></label><label>Username<input required minLength="3" pattern="[A-Za-z0-9_]+" value={form.username} onChange={e=>update('username',e.target.value)} placeholder="Choose a username"/></label><label>Phone number <small>(optional, +country code)</small><input value={form.phone_number} onChange={e=>update('phone_number',e.target.value)} placeholder="+919876543210"/></label></>}<label>Email address<input required type="email" value={form.email} onChange={e=>update('email',e.target.value)} placeholder="you@example.com"/></label><label>Password<input required type="password" minLength="12" value={form.password} onChange={e=>update('password',e.target.value)} placeholder="At least 12 characters"/></label>{mode==='register'&&<><label>Confirm password<input required type="password" minLength="12" value={form.confirm_password} onChange={e=>update('confirm_password',e.target.value)} placeholder="Repeat your password"/></label><label className="checkline"><input type="checkbox" checked={form.terms_accepted} onChange={e=>update('terms_accepted',e.target.checked)}/> I accept the terms and conditions</label></>}{error&&<p className="alert error">{error}</p>}{notice&&<p className="alert success">{notice}</p>}<button className="primary full" disabled={busy}>{busy?'Please wait…':mode==='login'?'Sign in':'Create account'}</button></form>{mode==='login'&&<p className="auth-hint">New here? <button className="text-button" onClick={()=>setMode('register')}>Create an account</button></p>}</div></section></main>}
+ return <div className="app-shell"><header className="topbar"><a className="logo" href="#top" onClick={()=>setTab('shop')}><span className="brand-mark small">S</span> SH<span>OPEASE</span></a><div className="searchbox"><span>⌕</span><input placeholder="Search products…" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="top-actions"><button className="icon-button" onClick={()=>setTab('notifications')}>♧ <span className="count">{notifications.filter(n=>!n.is_read).length}</span></button><button className="cart-button" onClick={()=>setTab('cart')}>Bag <b>{cart.total_items||0}</b></button><button className="avatar" onClick={()=>setTab('profile')}>{user.full_name?.[0]?.toUpperCase()||'U'}</button></div></header><div className="layout"><aside className="sidebar"><p className="side-label">MENU</p>{[['shop','⌂','Discover'],['cart','▣','Your cart'],['orders','▤','My orders'],['notifications','♧','Notifications'],['profile','◎','My profile']].map(([id,ic,label])=><button key={id} className={`nav-item ${tab===id?'selected':''}`} onClick={()=>setTab(id)}><span>{ic}</span>{label}{id==='cart'&&<small>{cart.total_items||0}</small>}</button>)}<div className="sidebar-bottom"><div className="user-mini"><div className="avatar">{user.full_name?.[0]?.toUpperCase()}</div><div><b>{user.full_name}</b><small>{user.email}</small></div></div><button className="nav-item" onClick={logout}>↪ Sign out</button></div></aside><main className="content">{error&&<div className="alert error global-alert">{error}<button onClick={()=>setError('')}>×</button></div>}{notice&&<div className="alert success global-alert">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
+ {tab==='shop'&&<><section className="hero"><div><p className="eyebrow">CURATED FOR YOUR EVERYDAY</p><h1>Find your next<br/><em>favourite thing.</em></h1><p>Thoughtful essentials. Honest prices. A smoother way to shop.</p><button className="light-button" onClick={()=>document.getElementById('catalog')?.scrollIntoView({behavior:'smooth'})}>Explore collection ↘</button></div><div className="hero-art"><div className="hero-circle"></div><span className="hero-spark">✳</span><span className="hero-word">GOOD<br/>FINDS.</span></div></section><section id="catalog" className="catalog"><div className="section-heading"><div><p className="eyebrow">THE COLLECTION</p><h2>Shop by discovery</h2></div><span>{products.length} products</span></div><div className="category-row"><button className={category==='all'?'chip active':''} onClick={()=>setCategory('all')}>All items</button>{categories.map(c=><button key={c} className={category===c?'chip active':''} onClick={()=>setCategory(c)}>{c}</button>)}</div><div className="product-grid">{products.map(p=><article className="product-card" key={p.id}><div className="product-image">{p.image_url?<img src={p.image_url} alt={p.name} loading="lazy"/>:<span>✳</span>}<span className="stock-tag">{p.stock>0?`${p.stock} in stock`:'Out of stock'}</span></div><div className="product-info"><small>{p.category}</small><h3>{p.name}</h3><p>{p.description}</p><div className="product-bottom"><strong>₹{Number(p.price).toLocaleString('en-IN')}</strong><div className="product-actions"><button className="details-button" onClick={()=>setSelectedProduct(p)}>Details</button><button disabled={!p.stock||busy} onClick={()=>addToCart(p)}>Add to bag +</button></div></div></div></article>)}</div>{!products.length&&<p className="muted">No products match your search.</p>}</section>{selectedProduct&&<div className="modal-backdrop" onClick={()=>setSelectedProduct(null)}><section className="product-modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setSelectedProduct(null)}>×</button><img src={selectedProduct.image_url} alt={selectedProduct.name}/><div><p className="eyebrow">{selectedProduct.category}</p><h2>{selectedProduct.name}</h2><p>{selectedProduct.description}</p><strong>₹{Number(selectedProduct.price).toLocaleString('en-IN')}</strong><p className="muted">{selectedProduct.stock} available</p><button className="primary" disabled={!selectedProduct.stock||busy} onClick={()=>{addToCart(selectedProduct);setSelectedProduct(null)}}>Add to bag</button></div></section></div>}</>}
+ {tab==='cart'&&<section className="page-section"><div className="section-heading"><div><p className="eyebrow">READY WHEN YOU ARE</p><h2>Your shopping bag</h2></div></div>{!cart.items.length?<div className="empty-state"><span>▣</span><h3>Your bag is waiting</h3><p>Add a few things you love and they’ll appear here.</p><button className="primary" onClick={()=>setTab('shop')}>Explore products</button></div>:<div className="cart-layout"><div className="cart-list">{cart.items.map(i=><article className="cart-line" key={i.product_id}><img src={i.image_url} alt={i.name}/><div className="cart-line-info"><h3>{i.name}</h3><p>₹{Number(i.unit_price).toLocaleString('en-IN')} each</p><div className="quantity"><button onClick={()=>changeQty(i.product_id,Math.max(1,i.quantity-1))}>−</button><span>{i.quantity}</span><button onClick={()=>changeQty(i.product_id,i.quantity+1)}>+</button></div></div><strong>₹{Number(i.subtotal).toLocaleString('en-IN')}</strong><button className="remove" onClick={()=>removeItem(i.product_id)}>Remove</button></article>)}</div><aside className="summary-card"><h3>Order summary</h3><div><span>Items ({cart.total_items})</span><b>₹{subtotal.toLocaleString('en-IN')}</b></div><div><span>Delivery</span><b className="free">FREE</b></div><hr/><div className="total"><span>Total</span><b>₹{subtotal.toLocaleString('en-IN')}</b></div><label className="payment-select">Mock payment result<select value={paymentResult} onChange={e=>setPaymentResult(e.target.value)}><option value="success">Simulate success</option><option value="failed">Simulate failure</option></select></label><button className="primary full" disabled={busy} onClick={checkout}>{busy?'Processing…':'Checkout securely →'}</button><small className="muted">Demo checkout only. No real money is charged.</small></aside></div>}</section>}
+ {tab==='orders'&&<section className="page-section"><div className="section-heading"><div><p className="eyebrow">YOUR PURCHASES</p><h2>Order history</h2></div></div>{!orders.length?<div className="empty-state"><h3>No orders yet</h3><p>Your placed orders will show up here.</p><button className="primary" onClick={()=>setTab('shop')}>Start shopping</button></div>:<div className="table-wrap"><table><thead><tr><th>Order</th><th>Item</th><th>Qty</th><th>Total</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody>{orders.map(o=><tr key={o.id}><td>#{o.id.slice(0,8)}</td><td>{o.item_name}</td><td>{o.quantity}</td><td>₹{Number(o.total_amount).toLocaleString('en-IN')}</td><td><span className={`status ${o.status}`}>{o.status}</span></td><td>{new Date(o.created_at).toLocaleDateString()}</td><td>{o.status==='pending'&&<button className="text-button danger" onClick={()=>cancelOrder(o.id)}>Cancel</button>}</td></tr>)}</tbody></table></div>}</section>}
+ {tab==='notifications'&&<section className="page-section"><div className="section-heading"><div><p className="eyebrow">UPDATES FOR YOU</p><h2>Notifications</h2></div></div>{!notifications.length?<div className="empty-state"><h3>All quiet here</h3><p>Order and payment updates will appear here.</p></div>:<div className="notification-list">{notifications.map(n=><article key={n.id} className={`notification ${n.is_read?'read':''}`}><span className="notification-icon">{n.notification_type==='payment'?'₹':'✳'}</span><div><b>{n.title}</b><p>{n.message}</p><small>{new Date(n.created_at).toLocaleString()}</small></div>{!n.is_read&&<button className="text-button" onClick={()=>markRead(n.id)}>Mark read</button>}</article>)}</div>}</section>}
+ {tab==='profile'&&<section className="page-section"><div className="section-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>My profile</h2></div></div><div className="profile-card"><div className="profile-avatar">{user.full_name?.[0]?.toUpperCase()}</div><h3>{user.full_name}</h3><p>{user.email}</p><div className="profile-details">{[['Username',user.username],['Phone',user.phone_number||'Not provided'],['Account status',user.is_active?'Active':'Inactive'],['Email verified',user.is_email_verified?'Yes':'No']].map(([k,v])=><div key={k}><span>{k}</span><b>{v}</b></div>)}</div><button className="secondary" onClick={logout}>Sign out</button></div></section>}
+ </main></div><footer className="footer">© {new Date().getFullYear()} ShopEase · Built with independently deployable microservices</footer></div>
+}
 export default App

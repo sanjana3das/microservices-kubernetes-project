@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from jwt.exceptions import InvalidTokenError
-from fastapi import FastAPI, Depends, HTTPException, status, Query
+from fastapi import FastAPI, Depends, HTTPException, status, Query, Header
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import create_engine, Column, String, Integer, Numeric, DateTime
@@ -233,4 +233,22 @@ def update_order_status(
     db.commit()
     db.refresh(order)
 
+    return order
+
+
+# Internal service-to-service transition after a successful payment.
+INTERNAL_SERVICE_TOKEN = os.getenv("INTERNAL_SERVICE_TOKEN", "")
+
+@app.post("/internal/orders/{order_id}/confirm", response_model=OrderResponse)
+def confirm_order_internal(order_id: UUID, x_internal_token: str | None = Header(default=None), db: Session = Depends(get_db)):
+    if not INTERNAL_SERVICE_TOKEN or x_internal_token != INTERNAL_SERVICE_TOKEN:
+        raise HTTPException(status_code=403, detail="Internal service authentication failed")
+    order = db.query(Order).filter(Order.id == str(order_id)).first()
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order.status != OrderStatus.pending.value:
+        raise HTTPException(status_code=409, detail="Only pending orders can be confirmed")
+    order.status = OrderStatus.confirmed.value
+    order.updated_at = datetime.now(timezone.utc)
+    db.commit(); db.refresh(order)
     return order

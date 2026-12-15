@@ -1,0 +1,85 @@
+services:
+  user-service:
+    build:
+      context: ./microservices-k8s/services/user-service
+      dockerfile: Containerfile
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      DATABASE_URL: sqlite:////data/users.db
+    volumes: [user-data:/data]
+    restart: unless-stopped
+  product-service:
+    build:
+      context: ./microservices-k8s/services/product-service
+      dockerfile: Containerfile
+    environment:
+      DATABASE_URL: sqlite:////data/products.db
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    volumes: [product-data:/data]
+    restart: unless-stopped
+  cart-service:
+    build:
+      context: ./microservices-k8s/services/cart-service
+      dockerfile: Containerfile
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      DATABASE_URL: sqlite:////data/cart.db
+      PRODUCT_SERVICE_URL: http://product-service:8000
+      ORDER_SERVICE_URL: http://order-service:8000
+      PAYMENT_SERVICE_URL: http://payment-service:8000
+      NOTIFICATION_SERVICE_URL: http://notification-service:8000
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    volumes: [cart-data:/data]
+    depends_on: [product-service, order-service, payment-service, notification-service]
+    restart: unless-stopped
+  order-service:
+    build:
+      context: ./microservices-k8s/services/order-service
+      dockerfile: Containerfile
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      DATABASE_URL: sqlite:////data/orders.db
+      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?Set INTERNAL_SERVICE_TOKEN in .env}
+    volumes: [order-data:/data]
+    restart: unless-stopped
+  payment-service:
+    build:
+      context: ./microservices-k8s/services/payment-service
+      dockerfile: Containerfile
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      DATABASE_URL: sqlite:////data/payments.db
+      ORDER_SERVICE_URL: http://order-service:8000
+    volumes: [payment-data:/data]
+    depends_on: [order-service]
+    restart: unless-stopped
+  notification-service:
+    build:
+      context: ./microservices-k8s/services/notification-service
+      dockerfile: Containerfile
+    environment:
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY in .env}
+      DATABASE_URL: sqlite:////data/notifications.db
+    volumes: [notification-data:/data]
+    restart: unless-stopped
+  api-gateway:
+    build:
+      context: ./microservices-k8s/gateway
+      dockerfile: Containerfile
+    ports: ["8084:80"]
+    depends_on: [user-service, product-service, cart-service, order-service, payment-service, notification-service]
+    restart: unless-stopped
+  frontend:
+    build:
+      context: ./microservices-k8s/frontend
+      dockerfile: Containerfile
+    ports: ["5173:5173"]
+    depends_on: [api-gateway]
+    restart: unless-stopped
+volumes:
+  user-data:
+  product-data:
+  cart-data:
+  order-data:
+  payment-data:
+  notification-data:
