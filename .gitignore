@@ -30,3 +30,8 @@ htmlcov/
 
 # OS files
 .DS_Store
+
+# Node.js / React frontend
+node_modules/
+dist/
+npm-debug.log*
